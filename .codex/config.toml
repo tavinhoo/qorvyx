@@ -1,0 +1,3 @@
+# Shared project configuration. Codex loads this file for trusted projects.
+# The built-in defaults are sufficient for the bootstrap.
+# Keep personal settings in the user configuration.

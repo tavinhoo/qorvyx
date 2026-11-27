@@ -1,0 +1,5 @@
+/controller
+/controller.exe
+*.test
+*.test.exe
+coverage.out
