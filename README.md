@@ -20,7 +20,48 @@ The demo prints one decision and exits.
 application=orders instance=worker-1 group=fulfillment observation=obs-1 limit=8 reason=fixed_baseline
 ```
 
-**Status.** This bootstrap runs an in-memory demo using a fixed policy, while an adaptive policy and a transport for application adapters are planned for later stages.
+**Status.** The in-memory demo and the HTTP server both use a fixed policy. An adaptive policy is planned for a later stage.
+
+## HTTP quickstart
+
+Start the server from the repository root. It binds to `127.0.0.1:8080` and returns a fixed limit of `4` by default. Use `-addr` and `-limit` to override those defaults.
+
+```sh
+go run ./cmd/qorvyx-server -addr 127.0.0.1:8080 -limit 4
+```
+
+In another terminal, run this example in Git Bash.
+
+```bash
+curl --include http://127.0.0.1:8080/v1/observations \
+  --header 'Content-Type: application/json' \
+  --data-binary @- <<'JSON'
+{
+  "application_id": "demo-worker",
+  "instance_id": "local-1",
+  "task_group_id": "batch",
+  "observation_id": "obs-1",
+  "effective_limit": 2,
+  "running_tasks": 2,
+  "queued_tasks": 4
+}
+JSON
+```
+
+`POST /v1/observations` returns HTTP 200 with an `application/json` body.
+
+```json
+{
+  "application_id": "demo-worker",
+  "instance_id": "local-1",
+  "task_group_id": "batch",
+  "observation_id": "obs-1",
+  "limit": 4,
+  "reason": "fixed_baseline"
+}
+```
+
+The four IDs are required and are echoed in the decision. The effective limit must be a positive integer, and both task counts must be non-negative integers. A running count above the effective limit is valid after a limit reduction. The endpoint returns 400 for malformed JSON or invalid observations, 413 for bodies larger than 4 KiB, and 415 for requests without an `application/json` content type.
 
 ## Local development
 
@@ -74,7 +115,7 @@ Run the library example from this repository with `go test -run '^ExampleFixedBa
 
 ## Architecture
 
-The adapter observes a task group and applies the returned limit to its executor. The transport delivers observations and decisions. The controller computes the limit in `internal/control`. Future state can be scoped by application, instance, and task group.
+The adapter observes a task group and applies the returned limit to its executor. The HTTP handler in `internal/transport/httpapi` translates the JSON request into a core observation and translates the decision back into JSON. The controller computes the limit in `internal/control`. Future state can be scoped by application, instance, and task group.
 
 The demo creates an observation with the current concurrency cap and counts of running and waiting tasks. The baseline validates the observation and returns its configured cap with the full observation reference.
 
@@ -87,7 +128,7 @@ sequenceDiagram
     Policy-->>Demo: Limit 8, reason fixed_baseline
 ```
 
-HTTP, messaging, databases, Docker, dashboards, and SDKs are outside this bootstrap.
+Messaging, databases, Docker, dashboards, and SDKs are outside the current scope.
 
 ## Codex
 
