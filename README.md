@@ -20,7 +20,13 @@ The demo prints one decision and exits.
 application=orders instance=worker-1 group=fulfillment observation=obs-1 limit=8 reason=fixed_baseline
 ```
 
-**Status.** The in-memory demo and the HTTP server both use a fixed policy. An adaptive policy is planned for a later stage.
+**Status.** The library offers FixedBaseline and Adaptive. The demo and HTTP server use FixedBaseline.
+
+### Adaptive control
+
+Create one controller with NewAdaptive and call Decide with an Observation and Metrics in window order. State lives for the controller lifetime per application, instance and task group. Each window supplies completed count, elapsed interval, p95 and CPU as a fraction of available capacity. Missing CPU (nil), missing latency or fewer than Samples completions pause evaluation. A different effective limit cancels the pending evaluation.
+
+An example configuration uses Min 1, Max 8, Samples 3, Windows 2, Cooldown 1, Target 100 ms, Gain 0.05 and Saturation 0.90. A full group with waiting work, CPU below saturation and p95 within target probes one extra slot. Compare mean throughput over the next two valid windows with the pre-probe rate. Keep at least 5% gain if both p95 values meet target. Otherwise roll back for latency or insufficient gain, reporting saturation when present with insufficient gain. Outside a probe, two consecutive valid windows above target at saturated CPU remove one slot. Skip one valid window after evaluation or reduction. At 180 ms per window evaluation takes about 360 ms and cooldown another 180 ms.
 
 ## HTTP quickstart
 
