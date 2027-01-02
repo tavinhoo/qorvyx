@@ -8,6 +8,7 @@ import (
 )
 
 type Config struct {
+	ExperimentalRecovery                 bool
 	Min, Max, Samples, Windows, Cooldown int
 	Target                               time.Duration
 	Gain, Saturation                     float64
@@ -20,6 +21,7 @@ type Metrics struct {
 }
 
 type probe struct {
+	headroom           bool
 	baseline           float64
 	completed, seconds float64
 	windows            int
@@ -27,6 +29,7 @@ type probe struct {
 }
 
 type group struct {
+	recovering                      bool
 	expected, wait, pressure, retry int
 	trial                           probe
 }
@@ -81,6 +84,7 @@ func (g *group) decide(c Config, o Observation, m Metrics) (int, string) {
 	}
 	g.expected = n
 	if m.Completed < c.Samples || m.P95 == 0 || m.CPU == nil {
+		g.recovering = false
 		g.pressure = 0
 		if g.trial.baseline > 0 {
 			*g = group{expected: n, wait: c.Cooldown}
@@ -99,6 +103,7 @@ func (g *group) decide(c Config, o Observation, m Metrics) (int, string) {
 	slow := m.P95 > c.Target
 	if g.trial.baseline > 0 {
 		p := &g.trial
+		p.headroom = p.headroom && !hot && !slow && o.RunningTasks == n && o.QueuedTasks > 0
 		p.completed += float64(m.Completed)
 		p.seconds += m.Interval.Seconds()
 		p.windows++
@@ -108,7 +113,15 @@ func (g *group) decide(c Config, o Observation, m Metrics) (int, string) {
 			return n, "evaluating"
 		}
 		reason := p.result(c.Gain, hot)
+		if reason == "gain_confirmed" && p.headroom && n < c.Max && c.Windows >= 2 {
+			// Start a fresh evaluation using the last confirmed window as reference.
+			g.expected = n + 1
+			g.trial = probe{baseline: float64(m.Completed) / m.Interval.Seconds(), headroom: true}
+			return n + 1, "recovery_probe"
+		}
+		recovering := g.recovering && n < c.Max
 		*g = group{expected: n, wait: c.Cooldown}
+		g.recovering = recovering
 		if reason != "gain_confirmed" {
 			g.expected--
 			// Count cooldown toward the retry delay. Pressure can still reduce the limit.
@@ -119,7 +132,7 @@ func (g *group) decide(c Config, o Observation, m Metrics) (int, string) {
 	if hot && slow {
 		g.pressure++
 		if g.pressure >= c.Windows && n > c.Min {
-			*g = group{expected: n - 1, wait: c.Cooldown}
+			*g = group{recovering: c.ExperimentalRecovery, expected: n - 1, wait: c.Cooldown}
 			return n - 1, "sustained_pressure"
 		}
 		return n, "pressure"
@@ -131,7 +144,7 @@ func (g *group) decide(c Config, o Observation, m Metrics) (int, string) {
 	}
 	if o.QueuedTasks > 0 && o.RunningTasks == n && n < c.Max && !hot && !slow {
 		g.expected = n + 1
-		g.trial = probe{baseline: float64(m.Completed) / m.Interval.Seconds()}
+		g.trial = probe{headroom: g.recovering, baseline: float64(m.Completed) / m.Interval.Seconds()}
 		return n + 1, "probe"
 	}
 	return n, "stable"
